@@ -1,0 +1,9 @@
+aiohttp
+requests
+httpx
+urllib3
+pycryptodome
+google-play-scraper
+protobuf
+protobuf-decoder
+colorama
