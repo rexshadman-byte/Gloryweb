@@ -4475,10 +4475,8 @@ def attach_template_and_railway_support(app: aiohttp.web.Application) -> aiohttp
 
     return app
 
-
 async def start_railway_web_server():
-     web_runner = await start_railway_web_server()
-     port = int(os.environ.get("PORT", WEB_PORT))
+    port = int(os.environ.get("PORT", WEB_PORT))
     host = os.environ.get("HOST", "0.0.0.0")
     app = attach_template_and_railway_support(create_web_app())
     runner = aiohttp.web.AppRunner(app)
@@ -4489,8 +4487,74 @@ async def start_railway_web_server():
     return runner
 
 
+async def main():
+    web_runner = await start_railway_web_server()
+
+    try:
+        if "--autoload" in sys.argv:
+            _mini_banner()
+            cnt = await _load_and_start_existing_bots()
+            if cnt == 0:
+                print_warning("No existing accounts found to autoload.")
+        else:
+            wizard_res, wizard_extra = await asyncio.to_thread(_mini_terminal_wizard)
+            if wizard_res == "SKIP":
+                _mini_banner()
+                launch_list = [
+                    (str(a["uid"]).strip(), str(a["password"]).strip(),
+                     str(a.get("region", "")).strip() or "BD",
+                     str(a.get("clan_id", "")).strip() or None,
+                     str(a.get("account_id") or a["uid"]),
+                     str(a.get("name") or f"REX_VIP_{str(a['uid'])[-4:]}"))
+                    for a in wizard_extra
+                ]
+            elif not wizard_res:
+                _mini_err("No accounts were created. Exiting...")
+                return
+            else:
+                created_accounts = wizard_res
+                failed_join_uids = wizard_extra
+                _mini_banner()
+                launch_list = [
+                    (a["uid"], a["password"], a.get("region", "BD"),
+                     a.get("clan_id") if str(a["uid"]) in failed_join_uids else None,
+                     str(a.get("account_id") or a["uid"]),
+                     str(a.get("name") or f"REX_VIP_{str(a['uid'])[-4:]}"))
+                    for a in created_accounts
+                ]
+
+            total_squads = max(1, (len(launch_list) + 3) // 4)
+            _print_mini_box("SQUAD BOOT", f"Launching {len(launch_list)} bot(s) -> {total_squads} BR Squad(s)", datetime.now().strftime("%H:%M:%S"), _NEO.CYAN)
+            for idx, (uid, password, region, fallback_clan, acc_id, nick) in enumerate(launch_list):
+                gid = f"squad_{(idx // 4) + 1}"
+                bot_state.register_account(
+                    uid=acc_id, nickname=nick, region=region,
+                    level=2, exp=48, likes=0, auth_uid=uid,
+                    group_id=gid, clan_id=fallback_clan or "",
+                )
+                bot_state.update_status(acc_id, "CONNECTING", 0)
+                task = asyncio.create_task(br_engine.account_loop_guest(
+                    uid, password, region_override=region,
+                    clan_override=fallback_clan, group_id=gid
+                ))
+                bot_state.account_workers[uid] = task
+                await asyncio.sleep(0.35)
+
+        print_rule("REX SHADMAN  ·  LIVE FEED  ·  ALL SYSTEMS ONLINE", color=_NEO.CYAN)
+        while True:
+            await asyncio.sleep(1)
+    except (KeyboardInterrupt, asyncio.CancelledError):
+        print_warning("Shutting down all bots...")
+        for t in list(bot_state.account_workers.values()):
+            t.cancel()
+        await asyncio.gather(*bot_state.account_workers.values(), return_exceptions=True)
+    finally:
+        await web_runner.cleanup()
+
+
 if __name__ == "__main__":
     try:
         asyncio.run(main())
     except KeyboardInterrupt:
         print_warning("REX SHADMAN BR System stopped.")
+
